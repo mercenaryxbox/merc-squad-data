@@ -4,7 +4,7 @@
 The Pi only sends data out. Nothing on it is opened to the internet, and only
 the fields listed below ever leave it.
 """
-import datetime, json, os, subprocess, time, urllib.request
+import datetime, fcntl, json, os, subprocess, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 API = os.environ.get("MERC_API", "http://127.0.0.1:3500/api/")
@@ -87,14 +87,19 @@ def git(*args):
 
 
 def main():
+    lock = open(HERE + "/lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return  # the previous run is still sending
     data = build()
     os.makedirs(HERE + "/data", exist_ok=True)
     path, sent = HERE + "/data/clan.json", HERE + "/last-sent"
     try:
         old = json.load(open(path))
         old.pop("updated", None)
-        # Unchanged stats are re-sent hourly, or every run while live so the badge stays fresh.
-        gap = 0 if (data["stream"] or {}).get("is_live") else 3600
+        # Unchanged stats are re-sent hourly, or every 5 minutes while live so the badge stays fresh.
+        gap = 290 if (data["stream"] or {}).get("is_live") else 3600
         if old == data and time.time() - os.path.getmtime(sent) < gap:
             return
     except (OSError, ValueError):

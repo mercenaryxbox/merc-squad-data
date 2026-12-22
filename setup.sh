@@ -10,7 +10,7 @@ curl -fsSL https://raw.githubusercontent.com/mercenaryxbox/merc-squad-data/main/
 NEW=
 [ -f "$D/key" ] || NEW=1
 [ -f "$D/key" ] || ssh-keygen -q -t ed25519 -N "" -C "merc-pi-publisher" -f "$D/key"
-LINE="*/5 * * * * /usr/bin/python3 $D/publish.py >$D/log.txt 2>&1"
+LINE="* * * * * /usr/bin/python3 $D/publish.py >$D/log.txt 2>&1"
 ( crontab -l 2>/dev/null | grep -vF "$D/publish.py" || true; echo "$LINE" ) | crontab -
 if [ -z "$NEW" ]; then
   python3 "$D/publish.py"
