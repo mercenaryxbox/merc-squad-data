@@ -50,7 +50,11 @@ async function findPlayer(gamertag, apiKey) {
   // PUBG accepts up to 10 names per request, so refresh other followed players alongside this one.
   const names = [String(gamertag).trim()];
   if (batching) {
-    for (const p of getPlayers()) {
+    // If the server also looks up clan members, group those together too.
+    const clan = getLeaderboard().members || [];
+    const isIn = list => list.some(p => playerLookupKey(p.gamertag) === playerLookupKey(gamertag));
+    const others = !isIn(getPlayers()) && isIn(clan) ? [...getPlayers(), ...clan] : getPlayers();
+    for (const p of others) {
       const key = playerLookupKey(p.gamertag);
       if (names.length < 10 && p.enabled !== false && !fresh(playerLookupCache.get(key)) && !names.some(n => playerLookupKey(n) === key)) names.push(String(p.gamertag).trim());
     }
@@ -105,7 +109,7 @@ def patch(text):
     rest = text[:a] + text[b:]
     if "async function findPlayer(" not in text[a:b] or re.search(r"playerLookupCache|PLAYER_LOOKUP_CACHE_TTL_MS|\bmatchCache\b", rest):
         return None
-    if len(re.findall(r"function ", text[a:b])) != 2 or "async function pubgFetch(" not in rest or "function getPlayers(" not in rest:
+    if len(re.findall(r"function ", text[a:b])) != 2 or "async function pubgFetch(" not in rest or "function getPlayers(" not in rest or "function getLeaderboard(" not in rest:
         return None
     out, n = re.subn(r"const POLL_INTERVAL_MS\s*=[^;\n]+;", "const POLL_INTERVAL_MS = 30 * 1000;", text[:a] + NEW + text[b:])
     return out if n == 1 else None
