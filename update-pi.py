@@ -7,7 +7,9 @@
 
 Run with one word:  new      count games from now on
                     catchup  also add this month's missed games PUBG still has
-                    undo     put the previous program back
+                    mvp      MVP goes to the best player in the whole squad, if they're in the clan
+                             (needs new or catchup first; also corrects the current month)
+                    undo     put the original program back
 It backs up first, and restores the old version by itself if the new one doesn't run cleanly.
 """
 import json, os, re, shutil, subprocess, sys, time, urllib.request
@@ -19,6 +21,7 @@ STATUS = os.environ.get("MERC_STATUS", "http://127.0.0.1:3500/api/status")
 WAIT = int(os.environ.get("MERC_WAIT", "150"))
 MARK = "// merc-faster-checks v1"
 CLAN_MARK = "// merc-clan-games v1"
+MVP_MARK = "// merc-squad-mvp v1"
 
 NEW = MARK + r"""
 const PLAYER_LOOKUP_FAST_MS = 25 * 1000;
@@ -210,6 +213,44 @@ async function clanLeaderboardCycle(apiKey) {
 """
 
 
+MVP = MVP_MARK + r"""
+// The best score of all 4 players wins the MVP, and it only counts if they're a clan member.
+function leaderboardMvp(match, eligible) {
+  const best = calculateMatchMvp(match);
+  return best && eligible.has(String(best.name || '').trim().toLowerCase()) ? best : null;
+}
+
+// Corrects MVPs already given out this month. Matches whose details weren't kept stay as they are.
+async function applySquadMvpRule() {
+  const lb = getLeaderboard();
+  const month = lb.months[lb.current_month];
+  if (!month || month.mvp_rule === 'squad') return;
+  const eligible = leaderboardMembers(lb);
+  const details = new Map(readJson(LEADERBOARD_ARCHIVE_FILE, []).map(m => [m.match_id, m]));
+  const result = { month: lb.current_month, checked: 0, removed: 0, no_details: (month.legacy_match_ids || []).length };
+  const row = name => month.stats[String(name || '').trim().toLowerCase()];
+  for (const [id, saved] of Object.entries(month.matches)) {
+    const match = details.get(id);
+    if (!match) { result.no_details += 1; continue; }
+    result.checked += 1;
+    const before = saved.mvp ? String(saved.mvp).trim() : null;
+    const best = leaderboardMvp(match, eligible);
+    const after = best ? String(best.name).trim() : null;
+    if (String(before).toLowerCase() === String(after).toLowerCase()) continue;
+    if (before && row(before)) row(before).mvps = Math.max(0, Number(row(before).mvps || 0) - 1);
+    if (after && row(after)) row(after).mvps = Number(row(after).mvps || 0) + 1;
+    if (!after) result.removed += 1;
+    saved.mvp = after;
+  }
+  month.mvp_rule = 'squad';
+  month.updated_at = new Date().toISOString();
+  writeJson(LEADERBOARD_FILE, lb);
+  setState({ mvp_rule: result });
+  await updateDiscordLeaderboard(lb).catch(e => console.error('[Leaderboard Discord]', e.message));
+}
+"""
+
+
 def stop(message):
     print("\n" + message)
     sys.exit(1)
@@ -264,6 +305,33 @@ def patch_clan(text, since, catchup):
     return text[:at[0]] + clan + "\n" + cycle + text[at[1]:]
 
 
+def patch_mvp(text):
+    """Part 3. Returns None if the program isn't laid out as expected."""
+    old = r"calculateMatchMvp\(\s*match\s*,\s*eligible\s*\)"
+    for name, least in [("processLeaderboardMatch", 1), ("rebuildLeaderboardMonth", 1)]:
+        at = function(text, name)
+        if not at:
+            return None
+        body, n = re.subn(old, "leaderboardMvp(match, eligible)", text[at[0]:at[1]])
+        if n < least:
+            return None
+        text = text[:at[0]] + body + text[at[1]:]
+    if re.search(old, text) or not function(text, "leaderboardMembers"):
+        return None
+    for a, b in [
+        ("    if (!board.enabled) return;\n", "    if (!board.enabled) return;\n    await applySquadMvpRule();\n"),
+        # A failed name is only remembered for that exact spelling, capitals included.
+        ("{ player: player || null, cachedAt }", "{ player: player || null, name: String(name), cachedAt }"),
+        ("const fresh = entry => !!entry &&", "const fresh = (entry, name = gamertag) => !!entry && (entry.player || entry.name === String(name).trim()) &&"),
+        ("!fresh(playerLookupCache.get(key))", "!fresh(playerLookupCache.get(key), p.gamertag)"),
+        (CLAN_MARK, MVP + "\n" + CLAN_MARK),
+    ]:
+        if text.count(a) != 1:
+            return None
+        text = text.replace(a, b)
+    return text
+
+
 def set_mode(text, since, catchup):
     """Switches an already updated program between new and catchup."""
     text = re.sub(r"const CLAN_SINCE = '[^']*';", "const CLAN_SINCE = '%s';" % since, text)
@@ -272,6 +340,8 @@ def set_mode(text, since, catchup):
 
 def patch(text, catchup=False, since=None):
     since = since or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    if catchup is None:
+        return patch_mvp(text)
     if CLAN_MARK in text:
         return set_mode(text, since, catchup)
     if MARK not in text:
@@ -344,9 +414,16 @@ def main():
         return
     text = open(FILE, encoding="utf-8", newline="").read()
     catchup = "catchup" in sys.argv
-    if not catchup and "new" not in sys.argv:
-        stop("Add the word new or catchup to the end of the command. Nothing was changed.")
-    if "const CLAN_CATCH_UP = %s;" % ("true" if catchup else "false") in text:
+    if "mvp" in sys.argv:
+        if CLAN_MARK not in text:
+            stop("Run this with new or catchup first. Nothing was changed.")
+        if MVP_MARK in text:
+            print("Already updated. Nothing to do.")
+            return
+        catchup = None
+    elif not catchup and "new" not in sys.argv:
+        stop("Add the word new, catchup or mvp to the end of the command. Nothing was changed.")
+    elif "const CLAN_CATCH_UP = %s;" % ("true" if catchup else "false") in text:
         print("Already updated. Nothing to do.")
         return
     new = patch(text, catchup)
@@ -384,6 +461,9 @@ def main():
         c = s["clan_check"]
         print("\nDone. Your Pi now checks every %d seconds." % s.get("poll_interval_seconds", 0))
         print("Clan members found: %d. Games added so far: %d. Games still to look through: %d." % (c["members"], c["counted"], c["waiting"]))
+        m = s.get("mvp_rule")
+        if m:
+            print("MVPs: checked %d games this month and took back %d. Left alone because details weren't kept: %d." % (m["checked"], m["removed"], m["no_details"]))
         if c["not_found"]:
             print("PUBG doesn't recognise: %s. Check how these are spelled." % ", ".join(c["not_found"]))
         return
