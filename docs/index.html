@@ -32,7 +32,7 @@ header h1{font-size:21px;line-height:1.15;color:var(--gold);text-shadow:0 0 16px
 .ib svg{width:20px;height:20px}.spin svg{animation:s 1s linear infinite}@keyframes s{to{transform:rotate(360deg)}}
 main{padding:14px 16px calc(96px + env(safe-area-inset-bottom));max-width:640px;margin:auto}
 nav{position:fixed;bottom:0;left:0;right:0;z-index:5;background:#0c0815;border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom)}
-nav button{flex:1;text-align:center;padding:9px 0 10px;font-size:12px;color:var(--mut)}
+nav button{flex:1;min-width:0;text-align:center;padding:9px 0 10px;font-size:min(12px,3.1vw);color:var(--mut)}
 nav svg{display:block;width:23px;height:23px;margin:0 auto 3px}
 nav [aria-current=page]{color:var(--gold)}nav [aria-current=page] svg{filter:drop-shadow(0 0 6px rgba(176,84,255,.7))}
 svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
@@ -73,6 +73,8 @@ input{width:100%;height:48px;background:var(--bg);border:1px solid var(--line);b
 .up{color:#5fe39a}.tb{width:100%;border-collapse:collapse;font-size:14px}.tb th{color:var(--mut);font-weight:500;font-size:13px;text-align:right;padding:0 0 6px}.tb td{text-align:right;padding:9px 0;border-top:1px solid var(--line);font-weight:700}.tb th:first-child,.tb td:first-child{text-align:left}
 .seg{display:flex;border:1px solid var(--line);border-radius:12px;padding:4px;margin-bottom:12px;background:var(--pan)}.seg button{flex:1;height:42px;text-align:center;border-radius:9px;color:var(--mut);font-weight:700}.seg [aria-pressed=true]{background:var(--gold);color:var(--bg)}
 .lv{position:absolute;top:12px;left:12px;background:#e91916;color:#fff;font-style:normal;font-weight:700;font-size:14px;padding:3px 10px;border-radius:6px;box-shadow:0 0 16px rgba(233,25,22,.8)}
+.ck{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:500;margin:-6px 0 8px}.ck input{width:22px;height:22px;margin:0;accent-color:var(--gold);flex:none}
+.rm{min-height:46px;padding:0 14px;color:var(--red);font-weight:700}.go.no{background:var(--pan2);color:var(--tx)}.go.del{background:var(--red)}button:disabled{opacity:.45}
 .vs{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}.vs:first-child{border:0}.vs b{font-size:19px;color:var(--mut)}.vs b:last-child{text-align:right}.vs b.w0{color:var(--gold)}.vs b.w1{color:var(--cy)}
 select{width:100%;height:48px;background:var(--pan);color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:0 10px;font:inherit;font-size:16px}
 .kv{display:flex;justify-content:space-between;gap:14px;padding:9px 0;border-bottom:1px solid var(--line)}.kv:last-child{border:0}.kv span:last-child{text-align:right}
@@ -97,8 +99,9 @@ let data=load("data",null), link={s:"wait"}, tab="board", sub=null, busy=false, 
 
 /* ---- network: Java does the request, this side picks the address ---- */
 const wait={};let seq=0;
-window.__reply=(id,body,err)=>{const w=wait[id];if(!w)return;delete wait[id];if(err!==null)return w.no(new Error(err));try{w.ok(JSON.parse(body))}catch(e){w.no(new Error("Something else answered at that address"))}};
+window.__reply=(id,body,err)=>{const w=wait[id];if(!w)return;delete wait[id];if(err!==null){try{err=JSON.parse(err).error||err}catch(e){}return w.no(new Error(err))}try{w.ok(JSON.parse(body))}catch(e){w.no(new Error("Something else answered at that address"))}};
 const get=(url,ms=6000)=>new Promise((ok,no)=>{const id=++seq;wait[id]={ok,no};setTimeout(()=>{if(wait[id]){delete wait[id];no(new Error("Timed out"))}},ms+16000);window.Native.get(id,url,ms)});
+const send=(method,path,body)=>new Promise((ok,no)=>{const id=++seq;wait[id]={ok,no};setTimeout(()=>{if(wait[id]){delete wait[id];no(new Error("The Pi took too long to answer. Refresh to see if it worked."))}},24000);window.Native.send(id,method,cfg[link.k]+path,body?JSON.stringify(body):null,8000)});
 const isPi=async(b,ms)=>{const s=await get(b+"/api/status",ms);if(!s||typeof s!=="object"||!("last_success" in s))throw new Error("Something else answered at that address");return s};
 // Home gets a short head start; after that whichever address answers first wins.
 function connect(){return new Promise((ok,no)=>{
@@ -120,7 +123,7 @@ async function refresh(){
     save("data",data);link={s:"on",k};
   }catch(e){link={s:"off",e:e instanceof Error?{home:e.message}:e}}
   busy=false;$("rf").classList.remove("spin");
-  if(tab==="set"&&!sub)head();else draw(true);
+  if(!sub&&(tab==="set"||tab==="ppl"&&(M.val||M.ask||M.busy)))head();else draw(true);
 }
 // The Pi can list one match once per followed player, so join those together.
 function merge(ms){const by=new Map();
@@ -180,12 +183,13 @@ function ranked(rows,val,lab,s){let h="";const [a,...r]=rows,mx=val(a)||1;
   h+=`<div class="two">${pod.map((t,i)=>`<button class="card" ${pb(t.name)}><div class="sm cy">Rank ${i+2}${mv(t)}</div><div class="nm">${esc(t.name)}</div><div class="v cy" style="margin-top:8px">${f(val(t))}</div><div class="sm mut">${pl(n(t.kills),"kill")}<br>${f(t.damage)} dmg</div></button>`).join("")}</div>`;
   h+=r.slice(2).map((t,i)=>`<button class="card row" style="display:flex" ${pb(t.name)}><span class="rk">${i+4}</span><span class="g"><span class="nm1">${esc(t.name)}</span>${mv(t)}<br><span class="sm mut">${s(t)}</span><span class="bar" style="display:block"><i style="width:${Math.max(1,val(t)/mx*100)}%"></i></span></span><span class="v">${f(val(t))}</span></button>`).join("");
   return h}
+const low=x=>String(x).toLowerCase();
 const CS={kills:"Kills",damage:"Damage",revives:"Revives",mvps:"MVPs"};
 const live=()=>{const x=data&&data.stream;return !!(x&&x.is_live&&link.s==="on"&&(!FEED||Date.now()-new Date(data.updated)<12e5))};
 const dur=x=>{const m=Math.round((live()?(Date.now()-new Date(x.started_at))/1000:n(x.duration_seconds))/60);return Math.floor(m/60)+"h "+String(m%60).padStart(2,"0")+"m"};
 const banner=()=>`<button class="ban" id="tw" aria-label="Watch Merc UK on Twitch${live()?", live now":""}">${live()?'<em class="lv">LIVE</em>':""}<span><b>twitch.tv/merc_uk</b><b class="gold">${live()?"Watch live":"Watch"}</b></span></button>`;
 const modes=()=>data.board&&data.board.standings?`<div class="seg">${[["clan","Clan"],["squad","Squad"]].map(([k,l])=>`<button data-set="mode" data-v="${k}" aria-pressed="${view.mode===k}">${l}</button>`).join("")}</div>`:"";
-function vClan(){const B=data.board,k=CS[view.csort]?view.csort:"kills",rows=(B.standings[k]||[]).filter(t=>t&&t.name),val=t=>n(t[k]);
+function vClan(){const B=data.board,k=CS[view.csort]?view.csort:"kills",inClan=new Set((B.members||[]).map(m=>low(m.gamertag))),rows=(B.standings[k]||[]).filter(t=>t&&t.name&&inClan.has(low(t.name))),val=t=>n(t[k]);
   let h=banner()+modes()+`<div class="chips">${Object.keys(CS).map(x=>chip("csort",x,CS[x])).join("")}</div><h2 style="margin-top:4px">${esc(B.current_month_label||"This month")}</h2>`;
   h+=rows.length?ranked(rows,val,CS[k],t=>`${pl(n(t.kills),"kill")} · ${f(t.damage)} dmg · ${pl(t.games,"game")}`):empty("No games counted yet this month.");
   const on=new Set(rows.map(t=>t.name)),off=(B.members||[]).filter(m=>m.enabled!==false&&!on.has(m.gamertag)).map(m=>m.gamertag);
@@ -246,8 +250,27 @@ async function saveTest(){cfg.home=fix($("h").value);cfg.away=fix($("a").value);
   const r={home:"Testing…",away:"Testing…"},show=()=>{if($("tr"))$("tr").innerHTML=["home","away"].map(k=>`<div class="kv"><span>${k==="home"?"Home":"Tailscale"}</span><span>${r[k]}</span></div>`).join("")};show();
   await Promise.all(["home","away"].map(k=>isPi(cfg[k],6000).then(()=>r[k]='<span class="cy">Connected</span>',e=>r[k]=`<span class="red">${esc(e.message)}</span>`).then(show)));refresh()}
 
-const TABS={board:["Leaderboard",vBoard,"M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4M12 14v4M8 20h8"],matches:["Matches",vMatches,"M12 3v4M12 17v4M3 12h4M17 12h4M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z"],squad:["Squad",vSquad,"M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 6M18 14a6.5 6.5 0 0 1 3.5 6"],set:["Settings",vSet,"M4 7h9M19 7h1M4 17h1M11 17h9M16 4.5v5M8 14.5v5"]};
-if(FEED)delete TABS.set;
+const M={list:"squad",val:"",both:false,ask:null,msg:null,busy:false};
+const LISTS={squad:{path:"/api/players",get:()=>data.players,set:r=>data.players=r.players,name:"followed players",tip:"Your Pi tracks every match these players play. Following a lot of players can slow it down."},
+  clan:{path:"/api/leaderboards/members",get:()=>data.board&&data.board.members||[],set:r=>{if(data.board)data.board.members=r.members},name:"clan members",tip:"These players can appear on the monthly clan leaderboard."}};
+function vPeople(){const L=LISTS[M.list],on=link.s==="on",rows=[...L.get()].sort((a,b)=>(b.primary?1:0)-(a.primary?1:0)||a.gamertag.localeCompare(b.gamertag)),dis=on&&!M.busy?"":"disabled";
+  return `<div class="seg">${[["squad","Followed"],["clan","Clan"]].map(([k,l])=>`<button data-list="${k}" aria-pressed="${M.list===k}">${l} (${LISTS[k].get().length})</button>`).join("")}</div>
+  <div class="card"><label for="gt">Add a gamertag</label><input id="gt" value="${esc(M.val)}" maxlength="40" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="done" placeholder="Exactly as it appears in PUBG"><label class="ck"><input type="checkbox" id="bo" ${M.both?"checked":""}><span>Also add to ${LISTS[M.list==="squad"?"clan":"squad"].name}</span></label><button class="go" id="ad" ${dis}>${M.busy?"Saving…":"Add player"}</button><div id="ms" role="status" class="${M.msg&&M.msg.bad?"red":"up"}" style="${M.msg?"margin-top:12px":""}">${M.msg?esc(M.msg.t):""}</div></div>
+  ${rows.map(p=>M.ask===p.gamertag?`<div class="card" style="border-color:var(--red)"><div class="nm1" style="margin-bottom:4px">Remove ${esc(p.gamertag)}?</div><div class="sm mut" style="margin-bottom:12px">They'll come off your ${M.list==="clan"?"clan list":"followed list"}. You can add them again later.</div><div class="two"><button class="go no" data-no="1">Keep</button><button class="go del" data-del="${esc(p.gamertag)}" ${dis}>${M.busy?"Removing…":"Remove"}</button></div></div>`:`<div class="card row" style="display:flex;padding:8px 8px 8px 14px;min-height:62px"><span class="g nm1">${esc(p.gamertag)}${p.enabled===false?' <span class="sm mut">Paused</span>':""}</span>${p.primary?'<span class="sm gold" style="padding-right:8px">You</span>':`<button class="rm" data-ask="${esc(p.gamertag)}" aria-label="Remove ${esc(p.gamertag)}" ${dis}>Remove</button>`}</div>`).join("")||empty("Nobody on this list yet.")}
+  <p class="sm mut">${L.tip} Changes also reach the clan apps, where these gamertags and stats are public.</p>`}
+async function change(job,done){if(M.busy)return;M.busy=true;M.msg=null;draw(true);
+  try{await job();M.msg={t:done};M.val="";M.both=false;M.ask=null}catch(e){M.msg={t:e.message,bad:true}}
+  M.busy=false;save("data",data);if(tab==="ppl"&&!sub){draw(true);if(M.msg.bad||M.scroll)scrollTo(0,0)}refresh()}
+function addPlayer(){const g=M.val.trim().replace(/\s+/g," ");if(!g){M.msg={t:"Type a gamertag first.",bad:true};return draw(true)}
+  const has=k=>LISTS[k].get().some(p=>low(p.gamertag)===low(g)&&p.enabled!==false),ks=(M.both?["squad","clan"]:[M.list]).filter(k=>!has(k));
+  if(!ks.length){M.msg={t:g+" is already on "+(M.both?"both lists.":"this list."),bad:true};return draw(true)}
+  M.scroll=true;change(async()=>{for(const k of ks)LISTS[k].set(await send("POST",LISTS[k].path,{gamertag:g}))},g+" added to "+ks.map(k=>LISTS[k].name).join(" and ")+".")}
+function removePlayer(g){const L=LISTS[M.list];M.scroll=true;change(async()=>L.set(await send("DELETE",L.path+"/"+encodeURIComponent(g))),g+" removed from "+L.name+".")}
+document.addEventListener("input",e=>{if(e.target.id==="gt")M.val=e.target.value;if(e.target.id==="bo")M.both=e.target.checked});
+document.addEventListener("keydown",e=>{if(e.target.id==="gt"&&e.key==="Enter"){e.preventDefault();addPlayer()}});
+
+const TABS={board:["Leaderboard",vBoard,"M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4M12 14v4M8 20h8"],matches:["Matches",vMatches,"M12 3v4M12 17v4M3 12h4M17 12h4M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z"],squad:["Squad",vSquad,"M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 6M18 14a6.5 6.5 0 0 1 3.5 6"],ppl:["Players",vPeople,"M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M19 8v6M16 11h6"],set:["Settings",vSet,"M4 7h9M19 7h1M4 17h1M11 17h9M16 4.5v5M8 14.5v5"]};
+if(FEED){delete TABS.set;delete TABS.ppl}
 function head(){$("ti").textContent=sub?(sub.p||(sub.c?"Compare":"Match")):tab==="board"?"Merc UK":TABS[tab][0];$("bk").hidden=!sub;$("lg").hidden=!!sub;
   $("ln").className="link "+link.s;$("lt").textContent=link.s==="on"?FEED?ago(data.updated):(link.k==="home"?"Home":"Tailscale"):link.s==="off"?"Offline":"Connecting";$("ln").style.display=sub?"none":"";
   $("nv").innerHTML=Object.keys(TABS).map(k=>`<button data-tab="${k}" ${k===tab?'aria-current="page"':""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${TABS[k][2]}"/></svg>${TABS[k][0]}</button>`).join("")}
@@ -265,7 +288,10 @@ window.__back=()=>{if(sub){const t=trail.pop();sub=t.sub;draw(t.y);return true}i
 document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;
   if(b.id==="bk")__back();else if(b.id==="rf")refresh();else if(b.id==="sv")saveTest();else if(b.id==="tw")window.Native.openTwitch();
   else if(b.id==="cmp"){const q=squad().map(x=>totals(x,data.matches)).sort((a,b)=>b.games-a.games);open({c:[q[0].name,q[1].name]})}
-  else if(d.tab){tab=d.tab;sub=null;trail=[];draw()}
+  else if(b.id==="ad")addPlayer();
+  else if(d.list){M.list=d.list;M.both=false;M.ask=M.msg=null;draw(true)}
+  else if(d.ask){M.ask=d.ask;M.msg=null;draw(true)}else if(d.no){M.ask=null;draw(true)}else if(d.del)removePlayer(d.del);
+  else if(d.tab){M.ask=M.msg=null;tab=d.tab;sub=null;trail=[];draw()}
   else if(d.set){view[d.set]=d.set==="days"?+d.v:d.v;save("view",view);const xs=[...document.querySelectorAll(".chips")].map(c=>c.scrollLeft);draw(true);document.querySelectorAll(".chips").forEach((c,i)=>c.scrollLeft=xs[i])}
   else if(d.m)open({m:d.m});else if(d.p!==undefined)open({p:d.p})});
 document.addEventListener("change",e=>{const i=e.target.dataset.c;if(i!==undefined){sub.c[i]=e.target.value;draw(true)}});

@@ -49,7 +49,10 @@ def board():
         return None
     out = only(b, ["full_squad_only", "current_month", "current_month_label"])
     out["members"] = [only(m, ["gamertag", "enabled"]) for m in b.get("members", [])]
-    out["standings"] = {k: [only(r, ["name", "kills", "damage", "revives", "mvps", "games"]) for r in b["standings"].get(k, [])]
+    # Someone removed from the clan can still have totals on the Pi; don't publish those.
+    current = {str(m["gamertag"]).lower() for m in out["members"]}
+    out["standings"] = {k: [only(r, ["name", "kills", "damage", "revives", "mvps", "games"])
+                            for r in b["standings"].get(k, []) if str(r.get("name")).lower() in current]
                         for k in STATS}
     out["previous_month"] = [
         dict(only(p, ["month", "label"]),
