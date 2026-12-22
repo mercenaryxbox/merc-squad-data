@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publishes a read-only copy of the followed players' match stats for the clan app.
+"""Publishes a read-only copy of the squad's match stats and clan leaderboard for the clan app.
 
 The Pi only sends data out. Nothing on it is opened to the internet, and only
 the fields listed below ever leave it.
@@ -12,6 +12,7 @@ REMOTE = os.environ.get("MERC_REMOTE", "git@github.com:mercenaryxbox/merc-squad-
 MATCH = ["match_id", "match_date", "map_name", "game_mode", "match_type", "team_place", "tracked_player"]
 PLAYER = ["name", "kills", "damage", "assists", "knocks", "headshot_kills", "longest_kill",
           "survival_time", "revives", "win_place", "killStreaks"]
+STATS = ["kills", "damage", "revives", "mvps"]
 
 
 def api(path):
@@ -29,6 +30,34 @@ def matches():
     raise err
 
 
+def only(d, keys):
+    return {k: d[k] for k in keys if k in d}
+
+
+def optional(path):
+    try:
+        return api(path)
+    except Exception as e:
+        print("Skipped", path, e)
+        return None
+
+
+def board():
+    """The clan's monthly leaderboard: gamertags and totals only."""
+    b = optional("leaderboards")
+    if not b or not b.get("standings"):
+        return None
+    out = only(b, ["full_squad_only", "current_month", "current_month_label"])
+    out["members"] = [only(m, ["gamertag", "enabled"]) for m in b.get("members", [])]
+    out["standings"] = {k: [only(r, ["name", "kills", "damage", "revives", "mvps", "games"]) for r in b["standings"].get(k, [])]
+                        for k in STATS}
+    out["previous_month"] = [
+        dict(only(p, ["month", "label"]),
+             champions={k: only(c, ["name", "value"] + STATS) for k, c in (p.get("champions") or {}).items() if k in STATS and c})
+        for p in (b.get("previous_month") or [])[:3]]
+    return out
+
+
 def build():
     players = [{"gamertag": p["gamertag"], "primary": bool(p.get("primary")), "enabled": p.get("enabled") is not False}
                for p in api("players")["players"]]
@@ -41,7 +70,11 @@ def build():
         row["players"] = [{k: p[k] for k in PLAYER if k in p} for p in m.get("players", []) if p.get("name") in names]
         if row["players"]:
             out.append(row)
-    return {"players": players, "matches": out}
+    dinners, stream = optional("chicken-dinners"), optional("stream-session")
+    return {"players": players, "matches": out, "board": board(),
+            "dinners": dinners and only(dinners, ["period", "count", "allTimeCount"]),
+            "stream": stream and only(stream, ["is_live", "started_at", "ended_at", "kills", "damage", "wins"]
+                                      + ([] if stream.get("is_live") else ["duration_seconds"]))}
 
 
 def git(*args):
@@ -57,8 +90,9 @@ def main():
     try:
         old = json.load(open(path))
         old.pop("updated", None)
-        # Unchanged stats are only re-sent hourly, to show the Pi is still running.
-        if old == data and time.time() - os.path.getmtime(sent) < 3600:
+        # Unchanged stats are re-sent hourly, or every run while live so the badge stays fresh.
+        gap = 0 if (data["stream"] or {}).get("is_live") else 3600
+        if old == data and time.time() - os.path.getmtime(sent) < gap:
             return
     except (OSError, ValueError):
         pass
